@@ -96,7 +96,7 @@
 
         <aside class="tuning-entry" id="tuning-entry" aria-label="PI controller tuning">
           <span class="tuning-entry-icon"><svg class="icon" aria-hidden="true"><use href="#i-tuning"></use></svg></span>
-          <div><strong>PI Controller Tuning</strong><p>Let the Agent propose gains and compare the response before applying them to the simulator.</p></div>
+          <div><strong>PI Controller Tuning</strong><p>Compare the logged actuator command with the commands produced by the Agent’s proposed gains.</p></div>
           <a class="button button-secondary" id="open-tuning" href="#tuning">Open Controller Tuning</a>
         </aside>
 
@@ -194,7 +194,10 @@
         <section id="tuning" class="tuning-view" aria-label="Controller Tuning" hidden>
           <div class="notice tuning-scope">
             <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
-            <div><strong>Isolated controller sandbox</strong><p>Gain changes apply to this browser session’s synthetic closed-loop simulation.</p></div>
+            <div><label for="tuning-run"><strong>Controller recording</strong></label>
+              <select id="tuning-run" aria-describedby="tuning-recording"></select>
+              <p id="tuning-recording" aria-live="polite"></p>
+            </div>
           </div>
           <div class="tuning-grid">
             <section class="card tuning-card" aria-labelledby="active-controller-heading">
@@ -218,19 +221,21 @@
                 <span id="tuning-validation" class="badge badge-status" hidden></span>
               </div>
               <div class="tuning-card-body">
+                <p class="muted">Search from the active gains or your best pending proposal. A gain pair must settle faster in the modelled ±2% band, without increasing overshoot or exceeding recorded controller limits.</p>
+                <p id="tuning-outcome" class="tabular" role="status" hidden></p>
                 <div id="tuning-candidate" class="tuning-gains" hidden>
                   <div class="tuning-gain candidate"><span>Proposed proportional gain</span><strong class="tabular" id="tuning-candidate-kp">—</strong><code>Kp</code></div>
                   <div class="tuning-gain candidate"><span>Proposed integral gain</span><strong class="tabular" id="tuning-candidate-ki">—</strong><code>Ki</code></div>
                 </div>
                 <p id="tuning-gain-change" class="muted tabular" hidden></p>
-                <details id="tuning-rationale-details" class="agent-tool-list" hidden>
-                  <summary>Model rationale</summary>
-                  <p id="tuning-rationale" class="muted"></p>
+                <details id="tuning-rationale-details" class="gain-rationale" hidden>
+                  <summary id="tuning-rationale-heading">Model rationale</summary>
+                  <p id="tuning-rationale" lang="en"></p>
                 </details>
                 <ul id="tuning-reasons" class="tuning-reasons" hidden></ul>
                 <div class="tuning-control-actions">
-                  <button class="button button-primary" type="button" id="tuning-propose" disabled><svg class="icon" aria-hidden="true"><use href="#i-model"></use></svg>Propose and simulate gains</button>
-                  <button class="button button-secondary" type="button" id="tuning-apply" disabled>Apply gains to sandbox</button>
+                  <button class="button button-primary" type="button" id="tuning-propose" disabled><svg class="icon" aria-hidden="true"><use href="#i-model"></use></svg>Search for better gains</button>
+                  <button class="button button-secondary" type="button" id="tuning-apply" disabled>Apply gains to replay</button>
                 </div>
                 <label class="tuning-auto"><input id="tuning-auto-apply" type="checkbox" disabled> Apply automatically when verified</label>
               </div>
@@ -239,26 +244,45 @@
           <div class="notice" id="tuning-message" role="status" hidden></div>
           <section class="card tuning-response" aria-labelledby="tuning-response-heading">
             <div class="card-header">
-              <div><h2 id="tuning-response-heading">Closed-loop response</h2><p class="muted">Compare both gain sets on the same normalized plant and reference.</p><p class="muted" id="tuning-backend-note" hidden></p></div>
+              <div><h2 id="tuning-response-heading">Microgrid response</h2><p class="muted" id="response-description">Select a recording to see its physical measurements.</p><p class="muted" id="tuning-backend-note" hidden></p></div>
               <span id="tuning-backend" class="badge badge-source" hidden></span>
+            </div>
+            <div class="response-views unit-switch" role="group" aria-label="Response analysis">
+              <button class="unit-button" id="show-recorded-response" type="button" aria-pressed="true">Recorded response</button>
+              <button class="unit-button" id="show-step-response" type="button" aria-pressed="false" disabled>Modelled step response</button>
             </div>
             <div class="chart-container tuning-chart-container">
               <div class="chart-bar">
-                <div class="unit-switch" role="group" aria-label="Simulation signal">
-                  <button type="button" class="unit-button" id="tuning-show-output" aria-pressed="true">Plant response</button>
-                  <button type="button" class="unit-button" id="tuning-show-command" aria-pressed="false">Controller command</button>
-                </div>
-                <span class="chart-window-id">Normalized values</span>
+                <label class="response-picker" id="response-picker">Response signal <select id="response-signal"></select></label>
+                <strong class="step-chart-title" id="step-chart-title" hidden>Closed-loop setpoint step</strong>
+                <label class="response-picker" id="band-control" hidden>Settling band
+                  <select id="regulation-band"><option value="2">±2% of target</option><option value="5">±5% of target</option></select>
+                </label>
+                <label class="response-picker" id="step-range-control" hidden>Time range
+                  <select id="step-range"><option value="transient">Transient</option><option value="full">Full horizon</option></select>
+                </label>
+                <span class="badge badge-source" id="response-unit" hidden></span>
               </div>
               <div class="chart-plot tuning-chart-plot" id="tuning-chart-plot">
-                <canvas id="tuning-chart" role="img" aria-label="Simulated reference, baseline and candidate closed-loop responses"></canvas>
-                <div id="tuning-chart-empty" class="chart-empty">Run a gain proposal to compare responses.</div>
+                <canvas id="tuning-chart" role="img" aria-label="Microgrid physical response"></canvas>
+                <div id="tuning-chart-empty" class="chart-empty">Select a controller recording to display a response.</div>
                 <div id="tuning-chart-tooltip" class="chart-tooltip" hidden></div>
               </div>
               <ul class="tuning-legend" id="tuning-legend" aria-label="Response series" hidden></ul>
             </div>
+            <p class="response-notes muted" id="response-notes" hidden></p>
+            <section class="response-metrics" id="response-metric-panel" aria-labelledby="response-metric-heading" hidden>
+              <h3 id="response-metric-heading">Response metrics</h3>
+              <p class="muted" id="response-criteria"></p>
+              <div class="table-scroll" id="response-stats"></div>
+            </section>
+            <div class="chart-container tuning-chart-container" id="response-drive" hidden>
+              <div class="chart-bar"><strong>Excitation drive command (V)</strong></div>
+              <div class="chart-plot drive-plot"><canvas id="drive-chart" role="img" aria-label="Excitation command in volts on the stator voltage recording’s time axis"></canvas></div>
+              <ul class="tuning-legend" id="drive-legend" aria-label="Excitation command series"></ul>
+            </div>
             <div class="table-scroll tuning-metrics" id="tuning-metrics" hidden>
-              <table class="data-table" aria-label="Simulation metrics"><thead><tr><th scope="col">Metric</th><th scope="col">Baseline</th><th scope="col">Candidate</th><th scope="col">Change</th></tr></thead><tbody id="tuning-metric-rows"></tbody></table>
+              <table class="data-table" aria-label="Full recording command metrics"><thead><tr><th scope="col">Full recording metric</th><th scope="col">Baseline</th><th scope="col">Candidate</th><th scope="col">Change</th></tr></thead><tbody id="tuning-metric-rows"></tbody></table>
             </div>
           </section>
           <section class="card tuning-trace" id="tuning-trace" aria-labelledby="tuning-trace-heading" hidden>

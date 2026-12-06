@@ -12,14 +12,15 @@ const state = {
   sessionId: saved.sessionId || crypto.randomUUID(),
   history: saved.history ?? {}, activeReview: {}, pending: new Set(), reviewErrors: {},
   evaluation: null, cases: null, evaluationPending: false,
-  tuning: { scenario: null, snapshot: null, request: 0, pending: null, error: "", message: "", signal: "output", plot: null },
+  tuning: { scenario: null, runId: null, snapshot: null, request: 0, pending: null, error: "", message: "",
+    channel: null, view: "recorded", mechanical: null, plot: null },
   unit: null, hidden: new Set(), hover: null, plot: null, paintRequest: 0,
   replay: { playing: false, position: 0, previousTime: null, frame: 0 },
 };
 
 const pageCopy = {
   workspace: ["Agent Workspace", "Inspect imported controller telemetry and review a recorded experiment window."],
-  tuning: ["Controller Tuning", "Tune PI gains with the selected Agent and compare the simulated closed-loop responses."],
+  tuning: ["Controller Tuning", "Compare the Agent’s PI gain proposal with the recorded motor speed, frequency and stator voltage."],
   replay: ["Run Replay", "Play back the recorded signals in the selected experiment window."],
   evaluation: ["Evaluation", "Measure recommendation and evidence quality across fixed research cases."],
 };
@@ -787,6 +788,33 @@ function showReviewResult(report) {
   const links = relevantEvidence(report, final?.evidence_ids);
   if (links.childElementCount) recommendation.append(links);
   const verification = element("div", "result-block");
+  const evidenceStatus = report.verification?.evidence_status;
+  if (evidenceStatus) {
+    const quality = report.tool_calls?.find((call) => call.tool === "controller.get_evidence_quality")?.data_quality;
+    const evidenceBadge = statusBadge(evidenceStatus);
+    evidenceBadge.textContent = `${label(evidenceStatus)} evidence`;
+    evidenceBadge.classList.toggle("positive", evidenceStatus === "sufficient");
+    evidenceBadge.classList.toggle("warning", evidenceStatus !== "sufficient");
+    const block = element("div", "result-block");
+    block.append(element("strong", "", "Recorded evidence quality"), evidenceBadge);
+    if (quality) {
+      const counts = Object.values(quality.missing_counts || {});
+      const missing = counts.reduce((sum, count) => sum + count, 0);
+      block.append(element("p", "", `${number(quality.sample_count)} samples · ${counts.length} checked channels · ${number(missing)} missing values in those channels`));
+    }
+    const annotation = report.tool_calls?.find((call) => call.tool === "controller.get_evidence_quality")?.result?.historical_annotation;
+    if (annotation) block.append(element("p", "muted", `Archive marker · AttackApplied = 1 in ${number(annotation.flagged_samples)} of ${number(annotation.known_samples)} labeled samples in this window.`));
+    else if (quality) block.append(element("p", "muted", "This recording has no AttackApplied annotation for this review."));
+    const limitations = {
+      ELAPSED_TIME_UNAVAILABLE: "This recording uses sample order. Elapsed time and freshness in seconds cannot be measured.",
+      FRESHNESS_THRESHOLD_UNAVAILABLE: "A maximum evidence age has not been configured for this archive.",
+      OPTIONAL_MEASUREMENT_GAPS: `Optional channels with missing values: ${(quality?.missing_optional_fields || []).join(", ")}.`,
+    };
+    for (const limitation of report.verification.limitations || []) {
+      block.append(element("p", "muted", limitations[limitation] || label(limitation)));
+    }
+    review.append(block);
+  }
   verification.append(element("strong", "", `Deterministic verification · ${label(report.verification?.status)}`));
   if (report.verification?.reasons?.length) {
     const reasons = element("ul", "verification-reasons");
@@ -804,7 +832,7 @@ function showReviewResult(report) {
   review.append(recommendation, verification, scopeMeta, exportButton);
   if (report.raw_recommendation) {
     const original = element("details", "agent-tool-list");
-    original.append(element("summary", "", "Original recommendation"), element("p", "review-meta", `${label(report.raw_recommendation.recommendation)} · ${report.raw_recommendation.rationale}`));
+    original.append(element("summary", "", report.verification?.applied_archive_rule ? "Model advisory before archive verification" : "Original recommendation"), element("p", "review-meta", `${label(report.raw_recommendation.recommendation)} · ${report.raw_recommendation.rationale}`));
     const originalLinks = relevantEvidence(report, report.raw_recommendation.evidence_ids);
     if (originalLinks.childElementCount) original.append(originalLinks);
     review.append(original);
@@ -874,7 +902,13 @@ function renderReview() {
   if (!show) return;
   const reviews = [...(state.history[state.agentId] ?? [])].reverse();
   const message = pending ? "Review in progress…" : error || (!report ? "Select a task to review the current window." : "");
-  setMessage("review-message", message);
+  let historyNote = "";
+  if (report && state.window && (report.run_id !== state.run?.run_id || report.start !== state.window.start || report.end !== state.window.end)) {
+    historyNote = "Showing a saved review from another window. Run the Agent to review the current selection.";
+  } else if (report?.agent_id === "security" && !report.verification?.evidence_status) {
+    historyNote = "This saved review used the previous verifier. Run Security Review again to check this window with the current evidence criteria.";
+  }
+  setMessage("review-message", message || historyNote);
   $("review-message").classList.toggle("notice-error", Boolean(error) && !pending);
   $("review-result").hidden = !report;
   if (!report) {
@@ -1083,24 +1117,24 @@ function downloadEvaluationCsv() {
 }
 
 const tuningMetricFields = [
-  ["iae", "Integrated absolute error", ""],
-  ["rmse", "Root mean square error", ""],
-  ["overshoot_pct", "Overshoot", "%"],
-  ["settling_time_s", "Settling time", " s"],
-  ["saturation_pct", "Actuator saturation", "%"],
-  ["final_error", "Final error", ""],
+  ["command_rmse", "RMS deviation from logged command"],
+  ["peak_deviation", "Peak deviation from logged command"],
+  ["saturation_pct", "Updates reaching the command limit", "%"],
+  ["command_travel", "Total command travel"],
 ];
 const tuningActionLabels = {
-  propose: "Propose and simulate gains", apply: "Apply gains to sandbox", rollback: "Roll back gains",
+  propose: "Search for better gains", apply: "Apply gains to replay", rollback: "Roll back gains",
 };
 const tuningTraceLabels = {
-  controller_read_active: "Read and simulated active gains",
+  controller_read_active: "Replayed active gains on the recording",
+  controller_search_gains: "Compared bounded gain trials against the active controller",
   model_request: "Requested gains from the model",
   model_response: "Received model proposal",
-  controller_simulate_candidate: "Simulated candidate gains",
+  model_rewrite_rationale: "Requested a complete English explanation",
+  controller_simulate_candidate: "Replayed candidate gains on the recording",
   controller_validate_candidate: "Checked tuning criteria",
-  controller_activate_gains: "Activated gains in the simulator",
-  controller_restore_gains: "Restored gains in the simulator",
+  controller_activate_gains: "Applied gains to this replay",
+  controller_restore_gains: "Restored gains in this replay",
   controller_recheck_failed: "Held after activation trial",
   proposed: "Recorded proposal",
   applied: "Saved gain revision",
@@ -1111,19 +1145,36 @@ function tuningScenario() {
   return ["voltage", "frequency"].includes(state.agentId) ? state.agentId : null;
 }
 
-async function loadTuning(force = false) {
+async function loadTuning(force = false, preferredId = null) {
   const scenario = tuningScenario();
   const tuning = state.tuning;
-  if (!force && tuning.scenario === scenario && (tuning.snapshot || tuning.loading || !scenario)) {
+  const choices = state.runs.filter((run) => run.kind === scenario && !run.synthetic);
+  const current = choices.find((run) => run.run_id === (preferredId ?? tuning.runId))
+    ?? choices.find((run) => run.run_id === state.run?.run_id) ?? choices[0];
+  const runId = current?.run_id ?? null;
+  const picker = $("tuning-run");
+  picker.replaceChildren(...choices.map((run) => option(runLabel(run), run.run_id)));
+  if (!choices.length) picker.append(option("No compatible recording", ""));
+  picker.value = runId ?? "";
+  picker.disabled = !choices.length;
+  if (!force && tuning.scenario === scenario && tuning.runId === runId && (tuning.snapshot || tuning.loading || !runId)) {
     renderTuning();
     return;
   }
   const request = ++tuning.request;
-  Object.assign(tuning, { scenario, snapshot: null, error: "", message: "", loading: Boolean(scenario) });
+  Object.assign(tuning, { scenario, runId, snapshot: null, mechanical: null, pending: null, error: "", message: "", loading: Boolean(runId) });
   renderTuning();
-  if (!scenario) return;
+  if (!runId) return;
+  const companion = state.runs.find((run) => run.run_id === current.mechanical_run_id && run.kind === "mechanical" && run.signals.speed_mechanical_rpm);
+  if (companion) {
+    api(`/api/runs/${encodeURIComponent(companion.run_id)}/window?signal_ids=speed_mechanical_rpm`).then((mechanical) => {
+      if (request !== tuning.request) return;
+      tuning.mechanical = mechanical;
+      renderTuning();
+    }).catch(() => { /* The controller recording remains available independently. */ });
+  }
   try {
-    const query = new URLSearchParams({ session_id: state.sessionId, scenario });
+    const query = new URLSearchParams({ session_id: state.sessionId, scenario, run_id: runId });
     const snapshot = await api(`/api/controller-tuning?${query}`);
     if (request === tuning.request) tuning.snapshot = snapshot;
   } catch (error) {
@@ -1140,26 +1191,28 @@ async function runTuning(action) {
   const tuning = state.tuning;
   const { scenario, snapshot } = tuning;
   if (!snapshot || tuning.pending || $(`tuning-${action}`).disabled) return;
-  const request = { session_id: state.sessionId, scenario, revision: snapshot.revision };
+  const ticket = tuning.request;
+  const request = { session_id: state.sessionId, scenario, run_id: tuning.runId, revision: snapshot.revision };
   if (action === "propose") Object.assign(request, modelPayload(), { apply_if_valid: $("tuning-auto-apply").checked });
   if (action === "apply") request.proposal_id = snapshot.proposal.id;
   Object.assign(tuning, { pending: action, error: "", message: "" });
   renderTuning();
   try {
     const updated = await api(`/api/controller-tuning/${action}`, request);
-    if (scenario === tuning.scenario) {
+    if (ticket === tuning.request) {
       tuning.snapshot = updated;
       const status = updated.proposal?.status;
       tuning.message = action === "rollback" ? "The previous gain revision is active." :
-        status === "applied" || action === "apply" ? "The candidate gains are active in the sandbox." :
-        status === "candidate_ready" ? "The simulated candidate is eligible to apply." :
-        status === "rejected" ? "The candidate did not pass the simulation checks." : "The proposal was unavailable.";
+        status === "applied" ? "The verified gains are active for this recording." :
+        status === "unavailable" ? "The proposal could not be verified. The current gains are still active." : "";
     }
   } catch (error) {
-    if (scenario === tuning.scenario && error.status === 409) await loadTuning(true);
-    if (scenario === tuning.scenario) tuning.error = errorDescription(error, "The sandbox request could not be completed.");
+    if (ticket === tuning.request) {
+      if (error.status === 409) await loadTuning(true);
+      if (scenario === tuning.scenario && request.run_id === tuning.runId) tuning.error = errorDescription(error, "The replay request could not be completed.");
+    }
   } finally {
-    tuning.pending = null;
+    if (ticket === tuning.request) tuning.pending = null;
     renderTuning();
   }
 }
@@ -1170,7 +1223,8 @@ function tuningGainText(gains) {
 
 function renderTuningMetrics(baseline, candidate) {
   $("tuning-metrics").hidden = !baseline?.metrics;
-  const rows = tuningMetricFields.map(([key, title, unit]) => {
+  const rows = tuningMetricFields.map(([key, title, explicitUnit]) => {
+    const unit = explicitUnit ?? ` ${state.tuning.snapshot?.recording?.command_unit ?? ""}`;
     const row = element("tr");
     const heading = element("th", "", title);
     heading.scope = "row";
@@ -1178,10 +1232,8 @@ function renderTuningMetrics(baseline, candidate) {
     const right = candidate?.metrics?.[key];
     const change = Number.isFinite(left) && Number.isFinite(right) ? right - left : null;
     const delta = change === null ? "—" : `${change > 0 ? "+" : ""}${number(change, 4)}${unit === "%" ? " pp" : unit}`;
-    const trend = key === "final_error" ? Math.abs(right) - Math.abs(left) : change;
-    const color = change === null ? "" : trend < 0 ? "gain-improved" : trend > 0 ? "gain-worse" : "";
     const value = (metric) => Number.isFinite(metric) ? `${number(metric, 5)}${unit}` : "—";
-    row.append(heading, element("td", "", value(left)), element("td", "", value(right)), element("td", color, delta));
+    row.append(heading, element("td", "", value(left)), element("td", "", value(right)), element("td", "", delta));
     return row;
   });
   $("tuning-metric-rows").replaceChildren(...rows);
@@ -1202,6 +1254,7 @@ function renderTuningTrace(snapshot) {
     const row = element("div", "tuning-event");
     const details = [event.backend, event.initiator ? label(event.initiator) : null,
       event.revision == null ? null : `Revision ${event.revision}`,
+      event.pairs_tested == null ? null : `${event.pairs_tested} gain pairs tested`,
       tuningGainText(event.gains), event.model].filter(Boolean).join(" · ");
     row.append(element("strong", "", tuningTraceLabels[key] || label(key)));
     if (details) row.append(element("small", "", details));
@@ -1215,7 +1268,6 @@ function renderTuningTrace(snapshot) {
 function renderTuning() {
   if (state.page !== "tuning") return;
   const { snapshot, scenario, pending, loading, error, message } = state.tuning;
-  const meta = snapshot?.scenarios?.find(({ id }) => id === scenario);
   const { active, proposal } = snapshot ?? {};
   const current = active?.gains;
   const candidate = proposal?.candidate?.gains;
@@ -1228,7 +1280,7 @@ function renderTuning() {
   for (const [action, name] of Object.entries(tuningActionLabels)) {
     const button = $(`tuning-${action}`);
     button.lastChild.textContent = action === pending ? {
-      propose: "Proposing gains…", apply: "Applying gains…", rollback: "Rolling back…",
+      propose: "Searching gains…", apply: "Applying gains…", rollback: "Rolling back…",
     }[action] : name;
   }
   $("active-controller-heading").textContent = scenario === "frequency" ? "Frequency PI controller" : scenario === "voltage" ? "Voltage PI controller" : "PI controller";
@@ -1236,18 +1288,29 @@ function renderTuning() {
   $("tuning-active-kp").textContent = number(current?.kp);
   $("tuning-active-ki").textContent = number(current?.ki);
   const bounds = snapshot?.gain_bounds;
-  const operating = bounds?.kp && bounds?.ki ? `Gain bounds · Kp ${bounds.kp.join("–")} · Ki ${bounds.ki.join("–")}` : "";
-  $("tuning-scenario").textContent = [meta?.label, snapshot?.controller_function, operating].filter(Boolean).join(" · ");
-  $("tuning-agent-caption").textContent = [agent()?.name, state.model || providerLabels[state.mode]].filter(Boolean).join(" · ");
+  const operating = bounds?.kp && bounds?.ki ? `Gain bounds · Kp ${bounds.kp.map(v => number(v)).join("–")} · Ki ${bounds.ki.map(v => number(v)).join("–")}` : "";
+  $("tuning-scenario").textContent = [snapshot?.controller_function, operating].filter(Boolean).join(" · ");
+  const recording = snapshot?.recording;
+  $("tuning-recording").textContent = recording
+    ? [recording.filename, recording.source_script, `${number(recording.sample_count)} samples`, `${number(recording.start)}–${number(recording.end)} s`].filter(Boolean).join(" · ")
+    : "Choose a controller recording to replay its full timeline.";
+  $("tuning-agent-caption").textContent = [agent()?.name, proposal ? (proposal.model_used || proposal.provider) :
+    (state.model || providerLabels[state.mode])].filter(Boolean).join(" · ");
   $("tuning-candidate").hidden = !candidate;
   $("tuning-candidate-kp").textContent = number(candidate?.kp);
   $("tuning-candidate-ki").textContent = number(candidate?.ki);
   const badge = $("tuning-validation");
   const status = proposal?.status;
   badge.hidden = !status;
-  badge.className = `badge badge-status ${ready || status === "applied" ? "positive" : status === "rolled_back" ? "" : "warning"}`;
-  badge.textContent = { candidate_ready: "Eligible to apply", rejected: "Held by validation", applied: "Applied to sandbox",
+  badge.className = `badge badge-status ${ready || status === "applied" ? "positive" : status === "unavailable" ? "warning" : ""}`;
+  badge.textContent = { candidate_ready: "Verified improvement", no_improvement: "Current gains retained", applied: "Applied to replay",
     rolled_back: "Rolled back", unavailable: "Proposal unavailable" }[status] ?? "";
+  const before = proposal?.search_reference ?? proposal?.baseline?.step_response?.metrics;
+  const after = proposal?.candidate?.step_response?.metrics;
+  const settling = (seconds) => seconds == null ? "unsettled" : `${number(seconds)} s`;
+  setMessage("tuning-outcome", candidate && before && after ?
+    `Against the previous best · Modelled settling ${settling(before.settling_time_s)} → ${settling(after.settling_time_s)} · Overshoot ${number(before.overshoot_pct)}% → ${number(after.overshoot_pct)}%` :
+    status === "no_improvement" ? "No tested pair improved on the active gains under these criteria." : "");
   const startingGains = proposal?.baseline?.gains;
   const gainDelta = (key) => {
     const delta = candidate[key] - startingGains[key];
@@ -1256,6 +1319,9 @@ function renderTuning() {
   setMessage("tuning-gain-change", candidate && startingGains ?
     `Change from baseline · Kp ${gainDelta("kp")} · Ki ${gainDelta("ki")}` : "");
   $("tuning-rationale-details").hidden = !proposal?.rationale;
+  $("tuning-rationale-heading").textContent = {
+    verified_metrics: "Rationale from verified metrics", rules: "Rules-based rationale",
+  }[proposal?.rationale_source] ?? "Model rationale";
   setMessage("tuning-rationale", proposal?.rationale);
   const reasons = proposal?.assessment?.reasons ?? [];
   $("tuning-reasons").hidden = !reasons.length;
@@ -1268,42 +1334,258 @@ function renderTuning() {
     `Baseline · ${initialBackend} / Candidate · ${candidateBackend}` : initialBackend ?? "";
   setMessage("tuning-backend-note", proposal?.candidate?.fallback_reason ?? proposal?.baseline?.fallback_reason ?? active?.fallback_reason);
   const notice = error || (!scenario ? "Choose Voltage Control or Frequency and Speed to tune a controller." :
-    loading ? "Loading sandbox configuration…" :
-    pending === "propose" ? "The Agent is proposing gains and comparing both closed-loop responses." :
+    !state.tuning.runId ? "Import a compatible MATLAB controller log to enable PI tuning for this role." :
+    loading ? "Loading recorded PI inputs and commands…" :
+    pending === "propose" ? "Comparing gain pairs and verifying the improvement on the selected recording…" :
     pending === "apply" ? "Saving the verified gain revision…" :
     pending === "rollback" ? "Restoring the previous gain revision…" :
-    !supportsModel && state.mode ? "Select Local · Ollama or Demo to run sandbox tuning." : message);
+    !supportsModel && state.mode ? "Select Local · Ollama or Local rules to propose gains." :
+    message || (ready && proposal.last_search_message) || "");
   $("tuning-message").classList.toggle("notice-error", Boolean(error));
   setMessage("tuning-message", notice);
   renderTuningMetrics(proposal?.baseline ?? active, proposal?.candidate);
   renderTuningTrace(snapshot);
+  renderResponseControls();
   paintTuningChart();
 }
 
-function tuningSeries() {
+function commandSeries() {
   const snapshot = state.tuning.snapshot;
   const proposal = snapshot?.proposal;
   const baseline = proposal?.baseline ?? snapshot?.active;
   const candidate = proposal?.candidate;
-  const signal = state.tuning.signal;
   const series = [];
-  if (signal === "output" && baseline?.trace?.reference) {
-    series.push({ name: "Reference", color: "#697f89", dashed: true,
-      time: baseline.trace.time_s, values: baseline.trace.reference });
+  if (baseline?.trace?.command) {
+    series.push({ name: candidate ? "Baseline replay" : "Active gain replay", color: "#456fa4",
+      time: baseline.trace.time_s, values: baseline.trace.command });
   }
-  if (baseline?.trace?.[signal]) {
-    series.push({ name: candidate ? "Baseline" : "Active gains", color: "#456fa4",
-      time: baseline.trace.time_s, values: baseline.trace[signal] });
+  if (candidate?.trace?.command) {
+    series.push({ name: "Proposed gain replay", color: "#087d6b", time: candidate.trace.time_s, values: candidate.trace.command });
   }
-  if (candidate?.trace?.[signal]) {
-    series.push({ name: "Candidate", color: "#087d6b", time: candidate.trace.time_s, values: candidate.trace[signal] });
+  if (baseline?.trace?.recorded_command) {
+    series.push({ name: "Logged command", color: "#754688", dashed: true,
+      time: baseline.trace.time_s, values: baseline.trace.recorded_command });
   }
   return series.filter(({ time, values }) => time?.length > 1 && values?.length === time.length);
 }
 
+function responseData(channel = state.tuning.channel) {
+  const { snapshot, mechanical } = state.tuning;
+  const proposal = snapshot?.proposal;
+  const baseline = proposal?.baseline ?? snapshot?.active;
+  const candidate = proposal?.candidate;
+  const channels = baseline?.physical_response?.channels ?? [];
+  const selected = channels.find((item) => item.id === channel);
+  if (channel === "labvolt" && mechanical) {
+    const values = mechanical.values.speed_mechanical_rpm;
+    const valid = values.filter(Number.isFinite);
+    const extrema = valid.reduce((result, value) => ({
+      minimum: Math.min(result.minimum, value), maximum: Math.max(result.maximum, value),
+    }), { minimum: Infinity, maximum: -Infinity });
+    const timed = mechanical.axis === "elapsed_seconds";
+    return { title: "Measured motor speed", unit: "rpm", axis: timed ? "Recorded elapsed time (s)" : "LabVolt sample index",
+      description: `${mechanical.label} · Independent LabVolt mechanical measurement.`,
+      note: "This trace uses the mechanical recorder’s own sample coordinates. The archive supplies no verified time alignment with the PI log.",
+      metrics: valid.length ? { ...extrema, final: valid.at(-1) } : null,
+      series: [{name: "Measured mechanical speed", color: "#087d6b", time: mechanical.axis_values, values}] };
+  }
+  if (!selected) {
+    return {title: "PI actuator command", unit: snapshot?.recording?.command_unit, axis: "Recorded elapsed time (s)",
+      description: "Compare the logged actuator command with the commands calculated from the active and proposed gains.",
+      series: commandSeries()};
+  }
+  const trial = candidate?.physical_response?.channels.find((item) => item.id === selected.id);
+  const time = baseline.physical_response.time_s;
+  const series = [];
+  if (selected.measured) series.push({name: selected.label, color: "#164d61", time, values: selected.measured});
+  if (Number.isFinite(selected.reference)) {
+    series.push({name: "Controller reference", color: "#637477", time, dashed: true, values: time.map(() => selected.reference)});
+  }
+  if (selected.recorded_command_target) {
+    series.push({name: `Original · ${selected.command_target_label || "command target"}`, color: "#456fa4",
+      time, dashed: true, values: selected.recorded_command_target});
+  }
+  if (selected.command_target && (!selected.recorded_command_target ||
+      selected.command_target.some((value, index) => Math.abs(value - selected.recorded_command_target[index]) > 1e-8))) {
+    series.push({name: `Active · ${selected.command_target_label || "command target"}`, color: "#785788",
+      time, dashed: true, values: selected.command_target});
+  }
+  if (trial?.command_target) {
+    series.push({name: `Candidate · ${trial.command_target_label || "command target"}`, color: "#b75b15",
+      time: candidate.physical_response.time_s, dashed: true, values: trial.command_target});
+  }
+  const active = trial ?? selected;
+  const tracking = [
+    ["Recorded output", selected.response_metrics],
+    ["Original command", selected.recorded_command_response_metrics],
+    ...(candidate ? [["Baseline command", selected.command_response_metrics],
+                     ["Candidate command", trial?.command_response_metrics]]
+                  : [["Active command", selected.command_response_metrics]]),
+  ].filter(([, metrics]) => Number.isFinite(metrics?.reference));
+  if (tracking.some(([name]) => name === "Original command") &&
+      selected.command_target && selected.recorded_command_target &&
+      selected.command_target.every((value, index) => Math.abs(value - selected.recorded_command_target[index]) <= 1e-8)) {
+    const repeated = tracking.findIndex(([name]) => name === "Active command" || name === "Baseline command");
+    if (repeated >= 0) tracking.splice(repeated, 1);
+  }
+  const wide = $("regulation-band").value === "5";
+  const regulation = tracking.map(([name, metrics]) => ({
+    name, metrics: wide ? { ...metrics, ...metrics.settling_5pct } : metrics,
+  }));
+  const measured = regulation.find(({name}) => name === "Recorded output")?.metrics;
+  const change = trial && Number.isFinite(trial.peak_command_change)
+    ? `Peak candidate command change from the original: ${number(trial.peak_command_change, 4)} ${selected.unit}.` : "";
+  return { title: selected.label, unit: selected.unit, axis: "Recorded elapsed time (s)",
+    description: selected.provenance,
+    note: [change, active.command_provenance, active.reason].filter(Boolean).join(" "),
+    metrics: selected.metrics ?? active.command_metrics,
+    metricsLabel: selected.metrics ? "Recorded response" : trial ? "Candidate command" : "Active command",
+    regulation, band: measured, marker: measured && {
+      origin: measured.origin_s, label: measured.origin_label, time: measured.peak_time_s, peak: measured.peak_value,
+      settled: measured.settled_at_s, color: "#164d61",
+    },
+    series: series.filter((line) => line.values?.length === line.time?.length) };
+}
+
+function stepResponseData() {
+  const snapshot = state.tuning.snapshot;
+  const before = snapshot?.proposal?.baseline ?? snapshot?.active;
+  const after = snapshot?.proposal?.candidate;
+  const step = before?.step_response;
+  if (!step) return null;
+  const trials = [{ name: after ? "Baseline" : "Active gains", run: before, color: "#315e91" }];
+  if (after?.step_response) trials.push({ name: "Candidate", run: after, color: "#bb601a" });
+  const comparison = trials.map(({name, run, color}) => ({name, color, ...run.step_response, gains: run.gains}));
+  const focus = comparison.at(-1);
+  const series = [{name: "Reference step", color: "#536666", dashed: true,
+    time: step.trace.time_s, values: step.trace.reference}];
+  for (const item of comparison) {
+    series.push({name: item.name, color: item.color, time: item.trace.time_s, values: item.trace.output});
+  }
+  const transitions = comparison.map((item) => item.metrics.settling_time_s);
+  const viewEnd = $("step-range").value === "transient" && transitions.every(Number.isFinite)
+    ? Math.min(step.trace.time_s.at(-1), step.step_at_s + 1.35 * Math.max(...transitions, 1))
+    : step.trace.time_s.at(-1);
+  return {title: step.title, unit: step.unit, axis: "Model time (s)", comparison, series, viewEnd,
+    description: `Modelled reference step from ${number(step.initial_reference)} to ${number(step.reference)} ${step.unit} using the selected controller gains.`,
+    note: step.assumptions, band: step,
+    marker: { origin: step.step_at_s, label: "Step", color: focus.color, seriesName: comparison.length > 1 ? "Candidate " : "",
+      time: Number.isFinite(focus.metrics.peak_time_s) ? step.step_at_s + focus.metrics.peak_time_s : null,
+      peak: focus.metrics.peak_value,
+      settled: Number.isFinite(focus.metrics.settling_time_s) ? step.step_at_s + focus.metrics.settling_time_s : null } };
+}
+
+const settlingLabels = {
+  not_settled: "Outside band at end", insufficient_dwell: "Too little time in band",
+  missing_data: "Incomplete observations", no_reference: "No verified reference", no_data: "No observations",
+};
+
+function metricValue(value, unit, fallback = "—") {
+  return Number.isFinite(value) ? `${number(value, 5)} ${unit}` : fallback;
+}
+
+function renderPerformanceMetrics(response) {
+  const panel = $("response-metric-panel");
+  const stats = $("response-stats");
+  panel.hidden = !response;
+  if (!response) return;
+  const unit = response.unit;
+  let columns = [];
+  const rows = [];
+  let criteria = "";
+  const row = (title, read) => rows.push([title, ...columns.map(read)]);
+  if (response.comparison) {
+    columns = response.comparison;
+    criteria = "Times are measured from the setpoint step. Overshoot is relative to the step amplitude. Settling requires the output to stay within ±2% of that amplitude through the simulated horizon.";
+    row("PI gains", (c) => tuningGainText(c.gains));
+    row("Overshoot", (c) => metricValue(c.metrics.overshoot_pct, "%"));
+    row("Settling time · ±2%", (c) => metricValue(c.metrics.settling_time_s, "s", "Not settled within horizon"));
+    row("Rise time · 10–90%", (c) => metricValue(c.metrics.rise_time_s, "s", "90% crossing not observed"));
+    row("Time to peak", (c) => metricValue(c.metrics.peak_time_s, "s", "No resolved peak"));
+    row("Peak output", (c) => metricValue(c.metrics.peak_value, unit));
+    row("Final tracking error", (c) => metricValue(c.metrics.final_error, unit));
+    row("Tracking RMSE", (c) => metricValue(c.metrics.rmse, unit));
+    row("Integrated absolute error", (c) => metricValue(c.metrics.iae, `${unit}·s`));
+  } else if (response.regulation?.length) {
+    columns = response.regulation;
+    const first = columns[0].metrics;
+    criteria = `${first.origin_label} · ${number(first.origin_s, 5)}–${number(first.end_s, 5)} s. The settling band is ${number(first.band_low, 6)}–${number(first.band_high, 6)} ${unit} (±${first.band_pct}% of target). Samples must remain inside through the end of the interval for at least ${number(first.min_dwell_s)} s. The reference is constant in this interval.`;
+    row("Peak above target", (c) => metricValue(c.metrics.peak_above_reference, unit));
+    row("Peak above target (%)", (c) => metricValue(c.metrics.peak_above_reference_pct, "%"));
+    row(`Settling time · ±${first.band_pct}%`, (c) => {
+      const m = c.metrics;
+      const fallback = m.settling_status === "insufficient_dwell"
+        ? `Unconfirmed · ${number(m.tail_in_band_s, 4)} s in band`
+        : settlingLabels[m.settling_status] ?? "Unavailable";
+      return metricValue(m.settling_time_s, "s", fallback);
+    });
+    row("Peak output / command", (c) => metricValue(c.metrics.peak_value, unit));
+    row("Time of peak from origin", (c) => metricValue(c.metrics.peak_elapsed_s, "s"));
+    row("Final tracking error", (c) => metricValue(c.metrics.final_error, unit));
+    row("Tracking RMSE", (c) => metricValue(c.metrics.rmse, unit));
+    row("Integrated absolute error", (c) => metricValue(c.metrics.iae, `${unit}·s`));
+  } else if (response.metrics) {
+    columns = [{name: response.metricsLabel ?? "Recorded response", metrics: response.metrics}];
+    criteria = response.axis === "LabVolt sample index"
+      ? "This mechanical recording has sample indices and no synchronized reference or elapsed-time clock. Settling time in seconds is unavailable."
+      : "This channel has no verified output reference. Overshoot and settling time need a reference.";
+    for (const [key, name] of [["minimum", "Minimum"], ["maximum", "Maximum"], ["final", "Final"]]) {
+      row(name, (c) => metricValue(c.metrics[key], unit));
+    }
+  }
+  panel.hidden = !rows.length;
+  $("response-criteria").textContent = criteria;
+  if (rows.length) putTable(stats, ["Metric", ...columns.map((c) => c.name)], rows);
+}
+
+function renderResponseControls() {
+  const tuning = state.tuning;
+  const baseline = tuning.snapshot?.proposal?.baseline ?? tuning.snapshot?.active;
+  const channels = (baseline?.physical_response?.channels ?? []).map(({ id, label: name, unit }) => [id, `${name} (${unit})`]);
+  if (tuning.mechanical && baseline) channels.push(["labvolt", "Motor speed · LabVolt measurement (rpm)"]);
+  if (baseline) channels.push(["command", "PI actuator command"]);
+  const picker = $("response-signal");
+  const chosen = channels.find(([id]) => id === tuning.channel) ?? channels[0];
+  tuning.channel = chosen?.[0] ?? null;
+  picker.replaceChildren(...channels.map(([id, name]) => option(name, id)));
+  picker.value = tuning.channel ?? "";
+  picker.disabled = !channels.length;
+  const modelled = tuning.view === "step" && Boolean(baseline?.step_response);
+  $("show-step-response").disabled = !baseline?.step_response;
+  $("show-step-response").setAttribute("aria-pressed", String(modelled));
+  $("show-recorded-response").setAttribute("aria-pressed", String(!modelled));
+  $("response-picker").hidden = modelled;
+  $("step-chart-title").hidden = !modelled;
+  $("step-range-control").hidden = !modelled;
+  const response = modelled ? stepResponseData() : responseData();
+  $("band-control").hidden = !response.regulation?.length;
+  $("tuning-response-heading").textContent = chosen ? response.title : "Microgrid response";
+  $("tuning-chart").setAttribute("aria-label", `${response.title || "Microgrid response"} against ${response.axis}`);
+  $("response-description").textContent = chosen ? response.description || "" : "Select a recording to see its physical measurements.";
+  setMessage("response-unit", chosen && response.unit);
+  setMessage("response-notes", chosen && response.note);
+  if (modelled) {
+    $("tuning-backend").textContent = baseline.step_response.backend;
+    $("tuning-backend").hidden = false;
+    setMessage("tuning-backend-note", "");
+  }
+  renderPerformanceMetrics(chosen ? response : null);
+  $("tuning-metrics").hidden = modelled || !baseline || tuning.channel !== "command";
+}
+
 function paintTuningChart() {
   if (state.page !== "tuning") return;
-  const canvas = $("tuning-chart");
+  const step = state.tuning.view === "step" ? stepResponseData() : null;
+  drawResponse(step ?? responseData());
+  const paired = !step && state.tuning.scenario === "voltage" && ["v_positive_rms", "phase_mean_voltage_rms"].includes(state.tuning.channel);
+  const drive = paired ? responseData("ao1_command_v") : null;
+  const showDrive = Boolean(drive && drive.title !== "PI actuator command" && drive.series.length);
+  $("response-drive").hidden = !showDrive;
+  if (showDrive) drawResponse(drive, true);
+}
+
+function drawResponse(response, secondary = false) {
+  const canvas = $(secondary ? "drive-chart" : "tuning-chart");
   const { width, height } = canvas.getBoundingClientRect();
   if (!width || !height) return;
   const pixelRatio = window.devicePixelRatio || 1;
@@ -1311,13 +1593,15 @@ function paintTuningChart() {
   canvas.height = Math.round(height * pixelRatio);
   const context = canvas.getContext("2d");
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  const series = tuningSeries();
-  const legend = $("tuning-legend");
+  const series = response.series.filter((line) => line.time?.length > 1 && line.values?.some(Number.isFinite));
+  const legend = $(secondary ? "drive-legend" : "tuning-legend");
   legend.hidden = !series.length;
-  setMessage("tuning-chart-empty", series.length ? "" : state.tuning.loading ?
-    "Loading simulated response…" : "Run a gain proposal to compare responses.");
-  state.tuning.plot = null;
-  $("tuning-chart-tooltip").hidden = true;
+  if (!secondary) {
+    setMessage("tuning-chart-empty", series.length ? "" : state.tuning.loading ?
+      "Loading recording…" : "Select a controller recording to display a response.");
+    state.tuning.plot = null;
+    $("tuning-chart-tooltip").hidden = true;
+  }
   if (!series.length) return;
   legend.replaceChildren(...series.map(({ name, color, dashed }) => {
     const key = element("li");
@@ -1327,12 +1611,34 @@ function paintTuningChart() {
     key.append(swatch, document.createTextNode(name));
     return key;
   }));
-  const left = 52, right = width - 16, top = 15, bottom = height - 43;
-  const [min, max] = chartDomain(series);
-  const start = series[0].time[0], end = series[0].time.at(-1);
+  const band = response.band;
+  const hasBand = Number.isFinite(band?.band_low) && Number.isFinite(band?.band_high);
+  if (hasBand) {
+    const key = element("li");
+    key.append(element("i", "band"), document.createTextNode(`±${band.band_pct ?? 2}% settling band`));
+    legend.append(key);
+  }
+  const left = 52, right = width - 16, top = response.marker ? 29 : 15, bottom = height - 43;
+  const [min, max] = chartDomain(hasBand ? [...series, {values:[band.band_low, band.band_high]}] : series);
+  const start = series[0].time[0], end = response.viewEnd ?? series[0].time.at(-1);
   const x = (value) => left + ((value - start) / (end - start)) * (right - left);
   const y = (value) => bottom - ((value - min) / (max - min)) * (bottom - top);
-  state.tuning.plot = { left, right, start, end, width, series };
+  if (!secondary) state.tuning.plot = { left, right, start, end, width, series, axis: response.axis, unit: response.unit };
+  if (hasBand) {
+    const leftBand = x(response.marker?.origin ?? start);
+    const rightBand = x(Math.min(band.end_s ?? end, end));
+    context.fillStyle = "#e4f3ed";
+    context.fillRect(leftBand, y(band.band_high), rightBand - leftBand, y(band.band_low) - y(band.band_high));
+    context.strokeStyle = "#75a998";
+    context.setLineDash([3, 4]);
+    for (const edge of [band.band_low, band.band_high]) {
+      context.beginPath();
+      context.moveTo(leftBand, y(edge));
+      context.lineTo(rightBand, y(edge));
+      context.stroke();
+    }
+    context.setLineDash([]);
+  }
   context.font = '11px "Segoe UI", sans-serif';
   context.strokeStyle = "#e1ebed";
   context.fillStyle = "#516b76";
@@ -1355,15 +1661,61 @@ function paintTuningChart() {
     context.stroke();
     context.fillText(number(coordinate, 4), x(coordinate), bottom + 13);
   }
-  context.fillText("Simulation time (s)", (left + right) / 2, bottom + 31);
-  for (const { time, values, color, dashed } of series) {
+  context.fillText(response.axis, (left + right) / 2, bottom + 31);
+  context.save();
+  context.beginPath();
+  context.rect(left, top - 2, right - left, bottom - top + 4);
+  context.clip();
+  for (const { name, time, values, color, dashed } of series) {
     context.strokeStyle = color;
     context.lineWidth = dashed ? 1.6 : 2.35;
     context.setLineDash(dashed ? [5, 3] : []);
     context.beginPath();
-    context.moveTo(x(time[0]), y(values[0]));
-    for (let index = 1; index < time.length; index += 1) context.lineTo(x(time[index]), y(values[index]));
+    let connected = false;
+    for (let index = 0; index < time.length; index += 1) {
+      if (!Number.isFinite(values[index])) { connected = false; continue; }
+      if (connected && name === "Reference step") context.lineTo(x(time[index]), y(values[index - 1]));
+      if (connected) context.lineTo(x(time[index]), y(values[index]));
+      else context.moveTo(x(time[index]), y(values[index]));
+      connected = true;
+    }
     context.stroke();
+  }
+  context.restore();
+  const marker = response.marker;
+  if (!marker) return;
+  context.font = '11px "Segoe UI", sans-serif';
+  context.fillStyle = "#36545c";
+  const drawTime = (at, title, labelHeight) => {
+    if (!Number.isFinite(at) || at < start || at > end) return;
+    const px = x(at);
+    context.strokeStyle = "#769093";
+    context.lineWidth = 1;
+    context.setLineDash([3, 3]);
+    context.beginPath();
+    context.moveTo(px, top);
+    context.lineTo(px, bottom);
+    context.stroke();
+    context.setLineDash([]);
+    const nearRight = px + context.measureText(title).width + 8 > right;
+    context.textAlign = nearRight ? "right" : "left";
+    context.fillText(title, px + (nearRight ? -3 : 3), labelHeight);
+  };
+  drawTime(marker.origin, marker.label, 8);
+  drawTime(marker.settled, marker.seriesName ? "Candidate settled" : "Settled", 21);
+  if (Number.isFinite(marker.time) && Number.isFinite(marker.peak) && marker.time >= start && marker.time <= end) {
+    const px = x(marker.time), py = y(marker.peak);
+    context.beginPath();
+    context.arc(px, py, 3.6, 0, 2 * Math.PI);
+    context.fillStyle = marker.color;
+    context.fill();
+    context.strokeStyle = "#fff";
+    context.lineWidth = 1.25;
+    context.stroke();
+    const title = marker.seriesName ? "Candidate peak" : "Peak";
+    const nearRight = px + context.measureText(title).width + 8 > right;
+    context.textAlign = nearRight ? "right" : "left";
+    context.fillText(title, px + (nearRight ? -6 : 6), py - 7);
   }
 }
 
@@ -1378,10 +1730,10 @@ function hoverTuningChart(event) {
     return;
   }
   const coordinate = plot.start + ((pointer - plot.left) / (plot.right - plot.left)) * (plot.end - plot.start);
-  tooltip.replaceChildren(element("strong", "", `${number(coordinate, 4)} s`));
+  tooltip.replaceChildren(element("strong", "", plot.axis === "LabVolt sample index" ? `Sample ${Math.round(coordinate)}` : `${number(coordinate, 4)} s`));
   for (const { name, time, values } of plot.series) {
     const summary = element("div");
-    summary.append(element("span", "", name), element("span", "tabular", number(values[closestSample(time, coordinate)], 5)));
+    summary.append(element("span", "", name), element("span", "tabular", `${number(values[closestSample(time, coordinate)], 5)} ${plot.unit ?? ""}`));
     tooltip.append(summary);
   }
   tooltip.style.left = `${Math.min(pointer + 9, Math.max(6, plot.width - 160))}px`;
@@ -1439,6 +1791,7 @@ async function initialize() {
     if (previous) {
       if (!await setRun(previous, saved.start, saved.end)) await setRun(previous);
     } else await setRun(first);
+    if (state.page === "tuning") loadTuning();
     loadReviewHistory();
   }
   if (agents.status === "rejected" || runs.status === "rejected") {
@@ -1501,16 +1854,27 @@ $("export-json").addEventListener("click", () => {
 $("export-csv").addEventListener("click", downloadEvaluationCsv);
 $("open-tuning").addEventListener("click", (event) => {
   event.preventDefault();
+  state.tuning.runId = null;
   setPage("tuning", true);
 });
 for (const action of Object.keys(tuningActionLabels)) {
   $(`tuning-${action}`).addEventListener("click", () => runTuning(action));
 }
-for (const signal of ["output", "command"]) {
-  $(`tuning-show-${signal}`).addEventListener("click", () => {
-    state.tuning.signal = signal;
-    $("tuning-show-output").setAttribute("aria-pressed", String(signal === "output"));
-    $("tuning-show-command").setAttribute("aria-pressed", String(signal === "command"));
+$("tuning-run").addEventListener("change", (event) => loadTuning(false, event.target.value));
+$("response-signal").addEventListener("change", (event) => {
+  state.tuning.channel = event.target.value;
+  renderResponseControls();
+  paintTuningChart();
+});
+for (const [id, view] of [["show-recorded-response", "recorded"], ["show-step-response", "step"]]) {
+  $(id).addEventListener("click", () => {
+    state.tuning.view = view;
+    renderTuning();
+  });
+}
+for (const id of ["regulation-band", "step-range"]) {
+  $(id).addEventListener("change", () => {
+    renderResponseControls();
     paintTuningChart();
   });
 }

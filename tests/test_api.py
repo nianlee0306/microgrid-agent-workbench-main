@@ -52,6 +52,86 @@ def test_windows_are_validated(client):
     assert client.post("/api/agents/voltage/review", json={**WINDOW, "evidence_id": "ev_user"}).status_code == 422
 
 
+def test_security_assesses_recorded_channels_independently_of_timing_and_event_label(tmp_path):
+    (tmp_path / "mechanical.csv").write_text(
+        "Speed,Torque,Power,Energy\n1500,2,300,0\n1501,2,300,0.1\n1502,,301,0.2\n", encoding="utf-8"
+    )
+    (tmp_path / "frequency.csv").write_text(
+        "ElapsedTime_s,Vpositive_RMS,FrequencyActual_Hz,FrequencyFeedback_Hz,SpeedActual_rpm,AttackApplied,FrequencyRaw_Hz\n"
+        "0,200,50,50,1500,0,50\n4,200,50,50,1500,,\n10,200,50,50,1500,1,50\n", encoding="utf-8"
+    )
+    entries = [
+        {"run_id": "mechanical", "file": "mechanical.csv", "source": "Mechanical export", "category": "normal"},
+        {"run_id": "frequency", "file": "frequency.csv", "source": "MATLAB export", "category": "historical_fdia",
+         "historical_event": True},
+        {"run_id": "unit-conflict", "file": "mechanical.csv", "source": "Mechanical export", "category": "normal",
+         "units": {"power_w": "kW"}},
+    ]
+    catalog, report = import_recordings(tmp_path, {"schema_version": 1, "runs": entries})
+    assert report["imported_runs"] == len(entries)
+    write_json(tmp_path / "data/imported/catalog.json", catalog)
+    with TestClient(create_app(Settings(root=tmp_path))) as client:
+        for run_id, end, limitation in (("mechanical", 1, "ELAPSED_TIME_UNAVAILABLE"),
+                                         ("frequency", 10, "FRESHNESS_THRESHOLD_UNAVAILABLE")):
+            review = client.post("/api/agents/security/review", json={"run_id": run_id, "start": 0, "end": end}).json()
+            assert review["recommendation"]["recommendation"] == "CONTINUE_MONITORING"
+            assert review["baseline"]["recommendation"] == "CONTINUE_MONITORING"
+            assert review["verification"]["status"] == "passed"
+            assert review["verification"]["evidence_status"] == "sufficient"
+            limitations = [limitation, "OPTIONAL_MEASUREMENT_GAPS"] if run_id == "frequency" else [limitation]
+            assert review["verification"]["limitations"] == limitations
+            assert review["tool_calls"][0]["result"]["limitations"] == limitations
+            if run_id == "frequency":
+                assert review["tool_calls"][0]["data_quality"]["missing_optional_fields"] == ["frequency_raw_hz"]
+            annotation = review["tool_calls"][0]["result"].get("historical_annotation")
+            assert annotation == ({"flagged_samples": 1, "known_samples": 2} if run_id == "frequency" else None)
+        for sample, flagged, known in ((0, 0, 1), (4, 0, 0), (10, 1, 1)):
+            review = client.post("/api/agents/security/review", json={"run_id": "frequency", "start": sample, "end": sample}).json()
+            assert review["verification"]["evidence_status"] == "sufficient"
+            assert review["tool_calls"][0]["result"]["historical_annotation"] == {"flagged_samples": flagged, "known_samples": known}
+        partial = client.post("/api/agents/security/review", json={"run_id": "mechanical", "start": 0, "end": 2}).json()
+        assert partial["verification"]["evidence_status"] == "insufficient"
+        assert partial["verification"]["reasons"] == ["REQUIRED_FIELDS_MISSING"]
+        assert partial["tool_calls"][0]["data_quality"]["missing_key_fields"] == ["torque_nm"]
+        conflict = client.post("/api/agents/security/review", json={"run_id": "unit-conflict", "start": 0, "end": 1}).json()
+        assert conflict["verification"]["evidence_status"] == "conflicting"
+        assert conflict["verification"]["reasons"] == ["INCONSISTENT_UNITS"]
+        assert conflict["recommendation"]["recommendation"] == "REQUEST_REVIEW"
+
+    thresholds = tmp_path / "thresholds.json"
+    write_json(thresholds, {"version": "test", "max_evidence_age_s": 1})
+    with TestClient(create_app(Settings(root=tmp_path, threshold_file=thresholds))) as client:
+        stale = client.post("/api/agents/security/review", json={"run_id": "frequency", "start": 0, "end": 9}).json()
+        assert stale["verification"]["evidence_status"] == "insufficient"
+        assert stale["verification"]["reasons"] == ["REPLAY_EVIDENCE_STALE"]
+
+
+@pytest.mark.parametrize("response_kind", ["advisory", "invalid_citation", "malformed", "incomplete"])
+def test_security_keeps_advisory_separate_from_verified_archive_disposition(tmp_path, response_kind):
+    class Model:
+        def run(self, model, instructions, question, controller, trace):
+            if response_kind != "incomplete":
+                tool = controller.workflow[0]
+                controller.execute(tool, controller.args(tool))
+            rationale = "Elapsed time is unavailable." if response_kind != "malformed" else ""
+            ids = ["ev_unrelated"] if response_kind == "invalid_citation" else list(controller.evidence)
+            return {"recommendation": "REQUEST_REVIEW", "rationale": rationale, "evidence_ids": ids}
+
+    app = create_app(Settings(models=("model",), audit_file=tmp_path / "audit.jsonl"), Model(), run_store=ReplayFixtureStore())
+    with TestClient(app) as client:
+        r = client.post("/api/agents/security/review", json={**WINDOW, "run_id": "demo-mechanical-a", "mode": "live"}).json()
+    assert r["raw_recommendation"]["recommendation"] == "REQUEST_REVIEW"
+    if response_kind == "advisory":
+        assert r["verification"]["applied_archive_rule"]
+        assert r["verification"]["evidence_status"] == "sufficient"
+        assert r["verification"]["limitations"] == ["ELAPSED_TIME_UNAVAILABLE"]
+        assert r["recommendation"]["recommendation"] == "CONTINUE_MONITORING"
+    else:
+        assert r["verification"]["status"] == "flagged"
+        assert r["verification"]["evidence_status"] == "unassessed"
+        assert r["recommendation"]["recommendation"] == "INSUFFICIENT_EVIDENCE"
+
+
 def test_fixed_cases_use_the_same_output_for_both_paired_arms(client):
     result = client.post("/api/evaluation", json={"mode": "demo"}).json()
     assert {case["condition"] for case in result["cases"]} == {

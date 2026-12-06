@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "runs": [
+    {
+      "run_id": "unsw-frequency-20260803-152143",
+      "file": "PI9063_FREQ_20260803_152143_summary.csv",
+      "label": "UNSW Frequency PI · hunting session",
+      "category": "frequency_hunting",
+      "source": "UNSW PI9063 MATLAB frequency summary",
+      "source_uri": "https://drive.google.com/file/d/1eg8dhPZM1zS_CwMiwC95vClFIr7FtCCh/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "controller_script": "PI9063_PWM_Frequency_Controller_normal.m",
+      "mechanical_run_id": "unsw-labvolt-hunting-01"
+    },
+    {
+      "run_id": "unsw-frequency-20260803-160150",
+      "file": "PI9063_FREQ_FDIA_1400_20260803_160150_summary.csv",
+      "label": "UNSW Frequency PI · historical FDIA event",
+      "category": "historical_fdia",
+      "historical_event": true,
+      "source": "UNSW PI9063 MATLAB frequency summary",
+      "source_uri": "https://drive.google.com/file/d/1cpoLCQb2SuizHxOC-TYyCcqXbT7EZqZu/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "controller_script": "PI9063_PWM_Frequency_Controller_FDIA_1400rpm.m",
+      "mechanical_run_id": "unsw-labvolt-fdia-1400"
+    },
+    {
+      "run_id": "unsw-voltage-01",
+      "file": "voltage_control_summary.csv",
+      "label": "UNSW Stator Voltage PI · recorded run",
+      "category": "voltage_control",
+      "source": "UNSW PI9063 MATLAB voltage summary",
+      "source_uri": "https://drive.google.com/file/d/1s0qBQt4uTTClohVvODgPWDznzC8bT3-o/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "mechanical_run_id": "unsw-labvolt-voltage-01"
+    },
+    {
+      "run_id": "unsw-labvolt-normal-01",
+      "file": "normal_frequency_1.csv",
+      "label": "UNSW LabVolt · normal frequency session",
+      "category": "normal_frequency",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1EGuLS2tOlX4_QCEHjb2cWudShuT2b_js/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown"
+    },
+    {
+      "run_id": "unsw-labvolt-hunting-01",
+      "file": "hunting_frequency.csv",
+      "label": "UNSW LabVolt · hunting session",
+      "category": "frequency_hunting",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1SNksrxSDn1_YaXkIi9_560hyJRXoZ7sa/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown"
+    },
+    {
+      "run_id": "unsw-frequency-20260803-153053",
+      "file": "PI9063_FREQ_20260803_153053_summary.csv",
+      "label": "UNSW Frequency PI · hunting session 2",
+      "category": "frequency_hunting",
+      "source": "UNSW PI9063 MATLAB frequency summary",
+      "source_uri": "https://drive.google.com/file/d/1RL6d1h75LX56SSXk9OyWGRJwOFSsAKKO/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "controller_script": "PI9063_PWM_Frequency_Controller_normal.m",
+      "mechanical_run_id": "unsw-labvolt-hunting-01"
+    },
+    {
+      "run_id": "unsw-frequency-20260803-161408",
+      "file": "PI9063_FREQ_FDIA_1600_20260803_161408_summary.csv",
+      "label": "UNSW Frequency PI · 1600 rpm FDIA archive",
+      "category": "historical_fdia",
+      "source": "UNSW PI9063 MATLAB frequency summary",
+      "source_uri": "https://drive.google.com/file/d/1QMoKn6i5P2fE198KIshZTsUywLRrufCg/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "historical_event": true,
+      "controller_script": "PI9063_PWM_Frequency_Controller_FDIA_1600rpm.m",
+      "mechanical_run_id": "unsw-labvolt-fdia-1600"
+    },
+    {
+      "run_id": "unsw-voltage-fdia-20260803-175133",
+      "file": "PI9063_FDIA_20260803_175133_summary.csv",
+      "label": "UNSW Stator Voltage PI · FDIA archive",
+      "category": "historical_fdia",
+      "source": "UNSW PI9063 MATLAB voltage summary",
+      "source_uri": "https://drive.google.com/file/d/1rgk4d8nvRGCL8B3M53oGGiXK2XeAivh4/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "historical_event": true,
+      "controller_script": "PI9063_StatorVoltage_Controller_FDIA_PhysicalDuty.m",
+      "mechanical_run_id": "unsw-labvolt-fdia-voltage"
+    },
+    {
+      "run_id": "unsw-voltage-02",
+      "file": "voltage_control_2_summary.csv",
+      "label": "UNSW Stator Voltage PI · second recorded run",
+      "category": "voltage_control",
+      "source": "UNSW PI9063 MATLAB voltage summary",
+      "source_uri": "https://drive.google.com/file/d/1NEC5UKb_1USs0pla0n1t6zampBGCXbBA/view?usp=drivesdk",
+      "time_basis": "elapsed_seconds",
+      "timezone": "unknown",
+      "mechanical_run_id": "unsw-labvolt-voltage-02"
+    },
+    {
+      "run_id": "unsw-labvolt-no-controller",
+      "file": "no_controller.csv",
+      "label": "UNSW LabVolt · no controller",
+      "category": "no_controller",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1f_IcTXxH9gqzPp8iXW9uJHHoteKCxrvB/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown"
+    },
+    {
+      "run_id": "unsw-labvolt-fdia-1400",
+      "file": "FDIA_frequency_1400.csv",
+      "label": "UNSW LabVolt · 1400 rpm FDIA archive",
+      "category": "historical_fdia",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1Nx1BQ-Bmbh7r9jWbmOfR6PR8jfQPx2Sg/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown",
+      "historical_event": true
+    },
+    {
+      "run_id": "unsw-labvolt-fdia-1600",
+      "file": "FDIA_frequency_1600.csv",
+      "label": "UNSW LabVolt · 1600 rpm FDIA archive",
+      "category": "historical_fdia",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1HrwehNhMUUkAwXSU6DcjCZTRi4V7b3nK/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown",
+      "historical_event": true
+    },
+    {
+      "run_id": "unsw-labvolt-fdia-voltage",
+      "file": "FDIA_voltage.csv",
+      "label": "UNSW LabVolt · voltage FDIA archive",
+      "category": "historical_fdia",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/179LPBADvO4r_OKi52J__iS5_HIc3pkjJ/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown",
+      "historical_event": true
+    },
+    {
+      "run_id": "unsw-labvolt-voltage-01",
+      "file": "voltage_control.csv",
+      "label": "UNSW LabVolt · voltage session 1",
+      "category": "voltage_control",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1a3Gc2zmaRVRRSq2HQlptr5Ogsc6RpDuH/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown"
+    },
+    {
+      "run_id": "unsw-labvolt-voltage-02",
+      "file": "voltage_control_2.csv",
+      "label": "UNSW LabVolt · voltage session 2",
+      "category": "voltage_control",
+      "source": "UNSW LabVolt mechanical CSV",
+      "source_uri": "https://drive.google.com/file/d/1hVsRePbbShHoQ7LiwZtnuiBs-8HoEMaR/view?usp=drivesdk",
+      "time_basis": "sample_index",
+      "timezone": "unknown"
+    }
+  ],
+  "verified_alignments": []
+}

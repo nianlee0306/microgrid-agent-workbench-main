@@ -78,7 +78,8 @@ class Reviews:
                 for call in review["tool_calls"]:
                     if call["tool"] == DIAGNOSTICS and call["evidence_id"] == window["evidence_id"]:
                         prior.append({key: call[key] for key in ("tool", "status", "evidence_id", "backend")})
-        controller = Controller(agent, task, window, quality, thresholds, self.settings, self.audit, review_id, prior)
+        controller = Controller(agent, task, window, quality, thresholds, self.settings, self.audit, review_id, prior,
+                                store=self.store)
         trace = []
         raw = None
         model_status = "demo"

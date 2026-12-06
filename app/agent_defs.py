@@ -9,11 +9,13 @@ OFFLINE_PI = "controller.evaluate_offline_pi"
 
 VOLTAGE = ("va_rms", "vb_rms", "vc_rms")
 FREQUENCY = ("frequency_actual_hz", "frequency_feedback_hz")
-VOLTAGE_SIGNALS = (*VOLTAGE, "v_positive_rms", "v_negative_rms", "ia_rms", "ib_rms", "ic_rms",
+VOLTAGE_SIGNALS = (*VOLTAGE, "v_positive_rms", "v_negative_rms", "voltage_feedback_rms", "ia_rms", "ib_rms", "ic_rms",
                    "i4_rms", "i_positive_rms", "i_negative_rms", "controller_state")
 FREQUENCY_SIGNALS = (*FREQUENCY, "frequency_raw_hz", "speed_estimated_rpm", "speed_feedback_rpm",
                      "speed_mechanical_rpm", *VOLTAGE_SIGNALS)
-SECURITY_SIGNALS = tuple(dict.fromkeys((*VOLTAGE_SIGNALS, *FREQUENCY_SIGNALS, "torque_nm", "power_w", "energy_wh")))
+SECURITY_SIGNALS = tuple(dict.fromkeys((
+    *VOLTAGE_SIGNALS, *FREQUENCY_SIGNALS, "torque_nm", "power_w", "energy_wh", "recorded_attack_applied",
+)))
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,11 @@ AGENTS = {
     "security": Agent(
         "security", "Security Review Agent", "Check evidence provenance, units, completeness, and replay timing.",
         "Evidence review", {"review_evidence": "Review evidence quality"}, (QUALITY,), SECURITY_SIGNALS,
-        "Review completeness, provenance, units and replay timing. Flag gaps without attributing their cause.",
+        "Review evidence quality for the archived window. Cite the Controller evidence ID. Use CONTINUE_MONITORING "
+        "when evidence_status is sufficient, REQUEST_REVIEW for conflicting evidence, and INSUFFICIENT_EVIDENCE for "
+        "insufficient evidence. Write a rationale sentence describing the data quality observed in this window. "
+        "Explain any timing limitations separately. Historical annotations report the experiment's "
+        "own flags for the selected samples. They do not change the evidence quality recommendation or describe current conditions.",
     ),
 }
 

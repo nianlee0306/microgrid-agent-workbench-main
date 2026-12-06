@@ -18,6 +18,7 @@ from .tuning import Tuning, TuningError
 
 SessionId = Annotated[str, StringConstraints(min_length=8, max_length=96, pattern=r"^[a-zA-Z0-9_-]+$")]
 TuningScenario = Literal["voltage", "frequency"]
+RecordingId = Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")]
 
 
 class ModelSelection(BaseModel):
@@ -39,6 +40,7 @@ class TuningAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: SessionId
     scenario: TuningScenario
+    run_id: RecordingId
     revision: int = Field(ge=0, strict=True)
 
 
@@ -57,7 +59,7 @@ def create_app(settings=None, responses=None, ollama=None, tuning_state_dir=None
     store = run_store if run_store is not None else RunStore(settings.root, catalog_path=settings.catalog_path)
     audit = Audit(settings.root / (settings.audit_file or "var/audit.jsonl"))
     reviews = Reviews(settings, store, audit, responses, ollama)
-    tuning = Tuning(settings, reviews.ollama, tuning_state_dir)
+    tuning = Tuning(settings, reviews.ollama, tuning_state_dir, store=store)
     service = FastAPI(title="Microgrid Supervisory Agent Workbench", version="1.2.0")
     service.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
     service.mount("/static", StaticFiles(directory=ROOT / "app" / "static"), name="static")
@@ -140,8 +142,8 @@ def create_app(settings=None, responses=None, ollama=None, tuning_state_dir=None
         return reviews.evaluate(**body.model_dump())
 
     @service.get("/api/controller-tuning")
-    def get_tuning(session_id: SessionId, scenario: TuningScenario = "voltage"):
-        return tuning.get(session_id, scenario)
+    def get_tuning(session_id: SessionId, scenario: TuningScenario, run_id: RecordingId):
+        return tuning.get(session_id=session_id, scenario=scenario, run_id=run_id)
 
     @service.post("/api/controller-tuning/propose")
     def propose_tuning(body: TuningProposal):

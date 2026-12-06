@@ -43,6 +43,16 @@ SIGNALS = {
     "power_w": ("Recorded mechanical power", "W", "mechanical_measurement"),
     "energy_wh": ("Recorded mechanical energy", "Wh", "mechanical_measurement"),
     "controller_state": ("Recorded PI controller state", "state", "controller_record"),
+    "frequency_error_hz": ("Recorded frequency PI error", "Hz", "controller_record"),
+    "voltage_error_pu": ("Recorded voltage PI error", "pu", "controller_record"),
+    "voltage_feedback_rms": ("Controller voltage feedback RMS", "V", "controller_feedback"),
+    "control_dt_s": ("Recorded PI update interval", "s", "controller_record"),
+    "ao2_command_v": ("Recorded AO2 command", "V", "controller_record"),
+    "ao1_command_v": ("Recorded excitation AO1 command", "V", "controller_record"),
+    "commanded_frequency_hz": ("Recorded drive frequency target", "Hz", "controller_record"),
+    "commanded_speed_rpm": ("Recorded drive speed target", "rpm", "controller_record"),
+    "duty_command": ("Recorded duty command", "fraction", "controller_record"),
+    "recorded_attack_applied": ("Archived AttackApplied flag", "flag", "controller_record"),
 }
 COMMON_COLUMNS = {
     "va_rms": ("Va_RMS", "E1_RMS"), "vb_rms": ("Vb_RMS", "E2_RMS"),
@@ -52,6 +62,8 @@ COMMON_COLUMNS = {
     "v_negative_rms": ("Vnegative_RMS",), "i_positive_rms": ("Ipositive_RMS",),
     "i_negative_rms": ("Inegative_RMS",),
     "controller_state": ("ControllerEnabled", "ControllerState", "Controller_State"),
+    "control_dt_s": ("ControlDt_s",),
+    "recorded_attack_applied": ("AttackApplied",),
 }
 FREQUENCY_COLUMNS = {
     **COMMON_COLUMNS,
@@ -60,6 +72,15 @@ FREQUENCY_COLUMNS = {
     "frequency_raw_hz": ("FrequencyRaw_Hz",),
     "speed_estimated_rpm": ("SpeedActual_rpm",),
     "speed_feedback_rpm": ("SpeedFeedback_rpm",),
+    "frequency_error_hz": ("FrequencyError_Hz",),
+    "ao2_command_v": ("AO2Command_V",),
+    "commanded_frequency_hz": ("CommandedFrequency_Hz",),
+    "commanded_speed_rpm": ("CommandedSpeed_rpm",),
+}
+VOLTAGE_COLUMNS = {
+    **COMMON_COLUMNS, "voltage_error_pu": ("error_pu",), "duty_command": ("dutyCommand",),
+    "voltage_feedback_rms": ("VfeedbackController_RMS",),
+    "ao1_command_v": ("AO1_V", "AO1Command_V"),
 }
 MECHANICAL_COLUMNS = {
     "speed_mechanical_rpm": ("Speed",), "torque_nm": ("Torque",),
@@ -69,7 +90,7 @@ FORMATS = {
     "matlab_frequency_summary": (FREQUENCY_COLUMNS, "Frequency PI", (
         "v_positive_rms", "frequency_actual_hz", "frequency_feedback_hz", "speed_estimated_rpm",
     )),
-    "matlab_voltage_summary": (COMMON_COLUMNS, "Stator Voltage PI", (
+    "matlab_voltage_summary": (VOLTAGE_COLUMNS, "Stator Voltage PI", (
         "va_rms", "vb_rms", "vc_rms", "ia_rms", "ib_rms", "ic_rms",
     )),
     "labvolt_mechanical": (MECHANICAL_COLUMNS, None, tuple(MECHANICAL_COLUMNS)),
@@ -197,8 +218,15 @@ def _run_entry(entry):
     for field in ("label", "timezone", "source_uri"):
         if field in entry and not _text(entry[field]):
             raise DataError(f"Manifest {field} must be a nonempty string.")
+    script = entry.get("controller_script")
+    if script is not None and (not isinstance(script, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}\.m", script)):
+        raise DataError("controller_script must be a MATLAB script basename ending in .m.")
     if "historical_event" in entry and not isinstance(entry["historical_event"], bool):
         raise DataError("historical_event must be a boolean.")
+    companion = entry.get("mechanical_run_id")
+    if companion is not None and (not isinstance(companion, str) or not RUN_ID.fullmatch(companion)
+                                  or companion == entry["run_id"]):
+        raise DataError("mechanical_run_id must identify a separate archived run.")
 
 
 def _axes(entry, header, source_format):
@@ -282,7 +310,10 @@ def _csv_rows(reader, columns, axes, export_columns):
             if value not in MISSING:
                 try:
                     parsed = STATE_VALUES[value] if signal_id == "controller_state" else _number(value)
+                    if signal_id == "recorded_attack_applied" and parsed not in (0, 1):
+                        raise ValueError("Expected a binary archive marker.")
                 except (ValueError, KeyError):
+                    parsed = None
                     record_error(f"Invalid value in {signal_id}; preserved as missing.")
             values[signal_id].append(parsed)
         coordinates.append(elapsed)
@@ -355,7 +386,9 @@ def load_csv_run(path, entry, *, synthetic=False):
         "source": entry["source"], "source_uri": entry.get("source_uri"),
         "category": entry["category"], "source_format": source_format, "source_schema_version": version,
         "kind": RECORDING_KINDS[source_format],
-        "controller": controller, "data_source": "Synthetic Demo" if synthetic else source_display,
+        "controller": controller, "controller_script": entry.get("controller_script"),
+        "mechanical_run_id": entry.get("mechanical_run_id"),
+        "data_source": "Synthetic Demo" if synthetic else source_display,
         "synthetic": synthetic, "axis": axis, "axis_unit": "s" if axis == "elapsed_seconds" else "sample",
         "axis_min": coordinates[0], "axis_max": coordinates[-1], "sample_count": len(coordinates),
         "time_column": raw_header[axis_column].strip() if axis_column is not None else None,

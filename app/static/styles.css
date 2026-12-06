@@ -253,11 +253,31 @@ pre { margin: 5px 0 0; padding: 8px; overflow: auto; max-height: 285px; font: 11
 .tuning-scope { background: #eff8f5; border-color: #cde4db; color: #1b594c; align-items: flex-start; padding: 10px 13px; }
 .tuning-scope .icon { width: 17px; height: 17px; margin-top: 2px; }
 .tuning-scope strong { font-size: 13px; }
+.tuning-scope > div { min-width: 0; flex: 1; }
+.tuning-scope select { display: block; width: min(100%, 40rem); margin: 5px 0; }
+.tuning-scope p { overflow-wrap: anywhere; }
+.response-picker { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; font-size: 13px; font-weight: 600; }
+.response-picker select { max-width: 100%; }
+.response-notes { margin: .3rem 1rem .8rem; font-size: 13px; }
+.response-views { padding: 0 1rem .75rem; }
+.response-views .unit-button { padding: .45rem .8rem; }
+.step-chart-title { color: #345c63; font-size: 13px; }
+.response-metrics { padding: .55rem 1rem 1rem; }
+.response-metrics h3 { margin: 0; font-size: 1.5rem; }
+.response-metrics > p { font-size: 1rem; line-height: 1.5; margin: .35rem 0 .75rem; }
+.response-metrics .data-table { font-size: 1.25rem; line-height: 1.45; }
+.response-metrics .data-table th, .response-metrics .data-table td { font-weight: 700; }
+.response-metrics td { font-variant-numeric: tabular-nums; }
+.tuning-legend i.band { height: 8px; background: #d9efe8; border: 1px solid #79a99b; }
+.drive-plot { height: 165px; }
 .tuning-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .tuning-card .card-header { flex-wrap: wrap; gap: 6px; }
 .tuning-card .badge { white-space: normal; }
 .tuning-card-body { display: grid; gap: 10px; padding: 0 17px 14px; }
 .tuning-card-body > p { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.gain-rationale { min-width: 0; margin-block: .3rem; }
+.gain-rationale summary { cursor: pointer; color: var(--ink); font-size: 1.2rem; line-height: 1.4; font-weight: 650; }
+.gain-rationale p { margin-top: .4rem; color: var(--ink); font-size: 1.25rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tuning-gains { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .tuning-gain { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4px 7px; padding: 9px 10px; min-width: 0; border: 1px solid #dce9e7; border-radius: 8px; background: #f5faf9; }
 .tuning-gain.candidate { border-color: #d5e3ef; background: #f3f8fc; }
@@ -269,7 +289,7 @@ pre { margin: 5px 0 0; padding: 8px; overflow: auto; max-height: 285px; font: 11
 .tuning-auto input { accent-color: var(--accent); }
 .tuning-reasons { margin: 0; padding-left: 17px; color: #506672; font-size: 12px; line-height: 1.45; }
 .tuning-chart-plot { height: clamp(225px, 24vw, 325px); }
-#tuning-chart { display: block; width: 100%; height: 100%; }
+#tuning-chart, #drive-chart { display: block; width: 100%; height: 100%; }
 .tuning-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; border-top: 1px solid #e6eff0; list-style: none; margin: 0; padding: 8px 10px; }
 .tuning-legend li { display: flex; align-items: center; gap: 5px; color: #526973; font-size: 11px; }
 .tuning-legend i { width: 17px; height: 0; border-top: 2px solid var(--series-color); }

@@ -2,6 +2,8 @@
 
 from .agent_defs import DIAGNOSTICS, GET_WINDOW, OFFLINE_PI, QUALITY
 from .offline import PI_PRESETS, evaluate_offline_pi, review_window
+from .recorded_pi import CHANNELS, RecordedPI, ReplayError
+from .validation import evidence_issues, evidence_status
 
 DESCRIPTIONS = {
     GET_WINDOW: "Read a bounded summary of the selected historical telemetry. Raw rows are withheld.",
@@ -12,11 +14,13 @@ DESCRIPTIONS = {
 
 EXPECTED_UNITS = {
     "va_rms": "V", "vb_rms": "V", "vc_rms": "V", "v_positive_rms": "V", "v_negative_rms": "V",
+    "voltage_feedback_rms": "V",
     "ia_rms": "A", "ib_rms": "A", "ic_rms": "A", "i4_rms": "A", "i_positive_rms": "A",
     "i_negative_rms": "A", "frequency_actual_hz": "Hz", "frequency_raw_hz": "Hz",
     "frequency_feedback_hz": "Hz", "speed_estimated_rpm": "rpm", "speed_feedback_rpm": "rpm",
+    "voltage_feedback_rms": "V",
     "speed_mechanical_rpm": "rpm",
-    "torque_nm": "N·m", "power_w": "W", "energy_wh": "Wh",
+    "torque_nm": "N·m", "power_w": "W", "energy_wh": "Wh", "recorded_attack_applied": "flag",
 }
 
 
@@ -35,7 +39,7 @@ def preset_for(agent_id):
 
 
 class Controller:
-    def __init__(self, agent, task, window, quality, thresholds, settings, audit, review_id, prior=()):
+    def __init__(self, agent, task, window, quality, thresholds, settings, audit, review_id, prior=(), *, store=None):
         self.agent = agent
         self.task = task
         self.window = window
@@ -45,11 +49,12 @@ class Controller:
         self.audit = audit
         self.review_id = review_id
         self.prior = prior
+        self.store = store
         self.workflow = workflow_for(agent.id, task)
         self.calls = []
         self.diagnostics = {}
         self.evidence = {}
-        self.preset = preset_for(agent.id)
+        self.preset = preset_for(agent.id) if window["synthetic"] else "recorded_source_gains"
         self.selected = list(window["values"])
         self.scope = {
             "run_scope": window["evidence_id"],
@@ -90,10 +95,13 @@ class Controller:
                     "frequency_actual_hz": "electrical estimate",
                     "frequency_raw_hz": "unfiltered electrical estimate",
                     "frequency_feedback_hz": "controller feedback",
+                    "voltage_feedback_rms": "controller feedback",
+                    "voltage_feedback_rms": "controller feedback",
                     "speed_estimated_rpm": "derived from electrical frequency",
                     "speed_feedback_rpm": "derived from controller feedback",
                     "speed_mechanical_rpm": "independently recorded mechanical quantity",
                     "controller_state": "recorded controller state",
+                    "recorded_attack_applied": "historical experiment annotation",
                 }.get(key, "recorded channel"),
                 "valid_count": self.window["sample_count"] - self.quality["missing_counts"][key],
             }
@@ -168,6 +176,20 @@ class Controller:
         if name == DIAGNOSTICS:
             result = self.diagnostics_result()
             self.diagnostics = result
+        elif name == OFFLINE_PI and not self.window["synthetic"]:
+            result = {"calculation_type": "Recorded PI command replay"}
+            try:
+                replay = RecordedPI(self.store, self.window["run_id"], self.agent.id)
+                trial = replay.simulate(replay.profile.gains, backend=self.settings.tuning_backend,
+                                        matlab_directory=self.settings.root / "matlab",
+                                        start=self.window["start"], end=self.window["end"])
+                result.update({key: trial[key] for key in ("backend", "metrics", "gains", "sample_count", "update_count")})
+                if trial.get("fallback_reason"):
+                    result["fallback_reason"] = trial["fallback_reason"]
+                result.update(source_script=replay.profile.script, command_unit=replay.recording["command_unit"],
+                              initialization="Replayed from the recording start before scoring this window.")
+            except ReplayError as exc:
+                result.update(status="unavailable", backend=None, reason=str(exc))
         elif name == OFFLINE_PI:
             signal = PI_PRESETS[self.preset].signal_id if self.preset else None
             if signal in (*self.quality["unit_mismatches"], *self.quality["source_conflicts"]):
@@ -181,8 +203,15 @@ class Controller:
                     matlab_directory=self.settings.root / "matlab",
                 )
         elif name == QUALITY:
+            conflicts, gaps, limitations = evidence_issues(self.quality, "security")
             result = {"calculation_type": "Evidence review", "signals": self.signal_summary(),
-                      "prior_diagnostics": list(self.prior), "data_quality": self.quality}
+                      "prior_diagnostics": list(self.prior), "data_quality": self.quality,
+                      "evidence_status": evidence_status(conflicts, gaps), "issues": conflicts + gaps,
+                      "limitations": limitations}
+            flags = self.window["values"].get("recorded_attack_applied")
+            if flags is not None:
+                flagged = flags.count(1)
+                result["historical_annotation"] = {"flagged_samples": flagged, "known_samples": flagged + flags.count(0)}
         else:
             result = {"calculation_type": "Historical replay", "signals": self.signal_summary(),
                       "data_quality": self.quality}
@@ -195,6 +224,9 @@ class Controller:
             "backend": backend, "data_source": self.window["data_source"], "data_quality": self.quality,
             "signal_ids": self.selected, "result": result,
         }
+        if name == OFFLINE_PI and not self.window["synthetic"] and status == "completed":
+            error_key, _, command_key, _ = CHANNELS[self.agent.id]
+            event["signal_ids"] = [error_key, "control_dt_s", "controller_state", command_key]
         self.audit.write({"event": "controller_tool", "review_id": self.review_id,
                           **{key: value for key, value in event.items() if key != "result"}})
         self.calls.append(event)

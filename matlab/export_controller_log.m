@@ -18,11 +18,17 @@ if ~strcmpi(outputExtension, '.csv') || isfile(outputCsv) || isfolder(outputCsv)
     error('Workbench:Output', 'Select a new output CSV path.');
 end
 
-loaded = load(trustedMatFile, 'logData');
-if ~isfield(loaded, 'logData') || ~isstruct(loaded.logData) || ~isscalar(loaded.logData)
-    error('Workbench:Schema', 'The MAT file must contain a scalar logData struct.');
+logNames = {'logData', 'PI9063_log', 'PI9063_FDIA_log', 'PI9063_FREQ_log', ...
+    'PI9063_FREQ_FDIA_1400_log', 'PI9063_FREQ_FDIA_1600_log'};
+present = intersect(logNames, who('-file', trustedMatFile));
+if numel(present) ~= 1
+    error('Workbench:Schema', 'The MAT file must contain exactly one recognized controller log.');
 end
-logData = loaded.logData;
+loaded = load(trustedMatFile, present{1});
+logData = loaded.(present{1});
+if ~isstruct(logData) || ~isscalar(logData)
+    error('Workbench:Schema', 'The controller log must be a scalar struct.');
+end
 if isfield(logData, 'summaryTable') && ~isempty(logData.summaryTable)
     summary = logData.summaryTable;
 elseif isfield(logData, 'summary')
@@ -88,17 +94,20 @@ columns = [phases, {'BlockStartElapsed_s', 'PhaseDt_s', 'I4_RMS', 'I4_mean_A', .
     'Vpositive_RMS', 'Vnegative_RMS', 'VnegativeRatio', 'Ipositive_RMS', ...
     'Inegative_RMS', 'FrequencyRaw_Hz', 'FrequencyActual_Hz', ...
     'FrequencyFeedback_Hz', 'SpeedActual_rpm', 'SpeedFeedback_rpm', ...
-    'Praw_W', 'Qraw_var', 'FrequencyError_Hz', 'IntegralVoltage_V', ...
+    'Praw_W', 'Qraw_var', 'FrequencyError_Hz', 'IntegralVoltage_V', 'CommandedSpeed_rpm', 'CommandedFrequency_Hz', ...
     'AO2Unclipped_V', 'AO2Command_V', 'ControlDt_s', 'ControllerEnabled', ...
-    'error_pu', 'integralDuty', 'dutyUnclipped', 'dutyCommand', 'AO1_V'}];
+    'error_pu', 'integralDuty', 'dutyUnclipped', 'dutyCommand', 'AO1_V', ...
+    'VfeedbackController_RMS', 'AttackApplied'}];
+aliases = struct('ControllerEnabled', 'controllerEnabled', 'ControlDt_s', 'controlDt_s', ...
+    'Vpositive_RMS', 'VpositiveActual_RMS', 'AttackApplied', 'attackApplied');
 for i = 1:numel(columns)
     name = columns{i};
-    if hasColumn(summary, name)
-        telemetry.(name) = numericColumn(summary.(name), sampleCount, name);
-    elseif strcmp(name, 'ControllerEnabled') && hasColumn(summary, 'controllerEnabled')
-        telemetry.(name) = numericColumn(summary.controllerEnabled, sampleCount, name);
-    elseif strcmp(name, 'ControlDt_s') && hasColumn(summary, 'controlDt_s')
-        telemetry.(name) = numericColumn(summary.controlDt_s, sampleCount, name);
+    sourceName = name;
+    if ~hasColumn(summary, name) && isfield(aliases, name)
+        sourceName = aliases.(name);
+    end
+    if hasColumn(summary, sourceName)
+        telemetry.(name) = numericColumn(summary.(sourceName), sampleCount, sourceName);
     end
 end
 telemetry = expandPhaseMatrix(telemetry, summary, 'Vabc_RMS', phases(1:3), sampleCount);

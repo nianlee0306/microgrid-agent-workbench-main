@@ -20,7 +20,7 @@ _engine_session = None
 _engine_start_failure = None
 _MAX_SAMPLES = 250_000
 _REVIEW_SIGNALS = frozenset({
-    "v_positive_rms", "v_negative_rms", "va_rms", "vb_rms", "vc_rms",
+    "v_positive_rms", "v_negative_rms", "voltage_feedback_rms", "va_rms", "vb_rms", "vc_rms",
     "ia_rms", "ib_rms", "ic_rms", "i4_rms", "i_positive_rms", "i_negative_rms",
     "frequency_actual_hz", "frequency_feedback_hz", "frequency_raw_hz",
     "speed_estimated_rpm", "speed_feedback_rpm", "speed_mechanical_rpm",

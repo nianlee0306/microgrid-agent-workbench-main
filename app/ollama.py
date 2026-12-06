@@ -130,7 +130,7 @@ class Ollama:
         if not is_local_model_name(model):
             raise ModelFailure("local_model_required")
         deadline = time.monotonic() + self.timeout
-        payload = self._payload(model, instructions, prompt, output_tokens=320)
+        payload = self._payload(model, instructions, prompt, output_tokens=640)
         payload["format"] = schema
         with httpx.Client(transport=self.transport, trust_env=False) as client:
             return self._complete(client, payload, deadline, trace, None, "structured_pi_proposal")
